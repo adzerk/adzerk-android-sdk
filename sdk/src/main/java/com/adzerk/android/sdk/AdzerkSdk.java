@@ -1,5 +1,6 @@
 package com.adzerk.android.sdk;
 
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -26,6 +27,7 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.net.URLConnection;
 import java.util.Map;
 
 import okhttp3.Interceptor;
@@ -67,6 +69,7 @@ public class AdzerkSdk {
 
     long defaultNetworkId;
     String baseUrl;
+    String userAgent;
 
     AdzerkService service;
     OkHttpClient client;
@@ -137,6 +140,7 @@ public class AdzerkSdk {
         private long networkId;
         private String hostname;
         private String protocol = "https";
+        private String userAgent;
 
         public Builder() {
         }
@@ -156,12 +160,40 @@ public class AdzerkSdk {
             return this;
         }
 
+        /**
+         * Sets the User-Agent header that the SDK sends with each request.
+         * <p>
+         * By default the SDK sends the device User-Agent, see {@link AdzerkSdk#getDefaultUserAgent()}.
+         * Use this to send a different value, for example the WebView User-Agent of the device:
+         * <pre>
+         * {@code
+         * new AdzerkSdk.Builder()
+         *     .networkId(23L)
+         *     .userAgent(WebSettings.getDefaultUserAgent(context))
+         *     .build();
+         * }
+         * </pre>
+         * Characters that are not permitted in an HTTP header value are removed. A null or empty
+         * value selects the default.
+         *
+         * @param userAgent User-Agent header value
+         * @return builder
+         */
+        public Builder userAgent(String userAgent) {
+            this.userAgent = userAgent;
+            return this;
+        }
+
         public AdzerkSdk build() {
             if (this.networkId == 0L) {
                 throw new IllegalStateException("A networkId is required");
             }
             String baseUrl = createBaseUrl();
-            return new AdzerkSdk(baseUrl, this.networkId);
+            String userAgent = sanitizeHeaderValue(this.userAgent);
+            if (TextUtils.isEmpty(userAgent)) {
+                userAgent = getDefaultUserAgent();
+            }
+            return new AdzerkSdk(baseUrl, this.networkId, userAgent);
         }
 
         private String createBaseUrl() {
@@ -193,9 +225,52 @@ public class AdzerkSdk {
         return new AdzerkSdk(null, client);
     }
 
-    private AdzerkSdk(String baseUrl, long networkId) {
+    /**
+     * Returns the User-Agent header value that the SDK sends when the app does not set one with
+     * {@link Builder#userAgent(String)}.
+     * <p>
+     * This is the system User-Agent of the device (the {@code http.agent} system property), for
+     * example {@code Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.002)}. It names
+     * the OS version and the device model. If the property is not set, the SDK builds an equivalent
+     * value from {@link android.os.Build}.
+     *
+     * @return default User-Agent header value
+     */
+    public static String getDefaultUserAgent() {
+        String agent = null;
+        try {
+            agent = sanitizeHeaderValue(System.getProperty("http.agent"));
+        } catch (SecurityException e) {
+            // fall through to the Build-based value
+        }
+        if (TextUtils.isEmpty(agent)) {
+            agent = sanitizeHeaderValue(String.format(USER_AGENT_FALLBACK_FORMAT, Build.VERSION.RELEASE, Build.MODEL, Build.ID));
+        }
+        return agent;
+    }
+
+    static final String USER_AGENT_FALLBACK_FORMAT = "Mozilla/5.0 (Linux; U; Android %s; %s Build/%s)";
+
+    // OkHttp rejects header values with control or non-ASCII characters, and some devices have
+    // such characters in the model name. Remove them rather than fail the request.
+    static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\t' || (c >= 0x20 && c < 0x7f)) {
+                sb.append(c);
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private AdzerkSdk(String baseUrl, long networkId, String userAgent) {
         this.baseUrl = baseUrl;
         this.defaultNetworkId = networkId;
+        this.userAgent = userAgent;
         service = getAdzerkService();
     }
 
@@ -513,7 +588,11 @@ public class AdzerkSdk {
             @Override
             public void run() {
                 try {
-                    url.openConnection().getContent();
+                    URLConnection connection = url.openConnection();
+                    if (userAgent != null) {
+                        connection.setRequestProperty(UserAgentRequestInterceptor.USER_AGENT_HEADER, userAgent);
+                    }
+                    connection.getContent();
                 } catch(IOException e) {
                     Log.e(TAG, "Failed to impress ", e);
                 }
@@ -546,6 +625,7 @@ public class AdzerkSdk {
                 OkHttpClient.Builder httpClient = new OkHttpClient.Builder()
                         .followRedirects(false)
                         .addInterceptor(new SdkVersionRequestInterceptor())
+                        .addInterceptor(new UserAgentRequestInterceptor(userAgent))
                         .addInterceptor((loggingInterceptor));
 
                 builder.client(httpClient.build());
@@ -568,6 +648,30 @@ public class AdzerkSdk {
             okhttp3.Request.Builder requestBuilder = original.newBuilder()
                     .header(SDK_VERSION_HEADER, SDK_VERSION);
             okhttp3.Request request = requestBuilder.build();
+
+            return chain.proceed(request);
+        }
+    };
+
+    private static class UserAgentRequestInterceptor implements Interceptor {
+
+        static String USER_AGENT_HEADER = "User-Agent";
+
+        private final String userAgent;
+
+        UserAgentRequestInterceptor(String userAgent) {
+            this.userAgent = userAgent;
+        }
+
+        @Override
+        public okhttp3.Response intercept(Chain chain) throws IOException {
+            okhttp3.Request original = chain.request();
+            if (TextUtils.isEmpty(userAgent)) {
+                return chain.proceed(original);
+            }
+            okhttp3.Request request = original.newBuilder()
+                    .header(USER_AGENT_HEADER, userAgent)
+                    .build();
 
             return chain.proceed(request);
         }
