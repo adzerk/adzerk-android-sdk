@@ -158,7 +158,7 @@ Request request = new Request.Builder(placements)
 
 ## User-Agent
 
-The SDK sends a `User-Agent` header that identifies the device with each request (ad requests, pixel and impression requests, and UserDB requests). Kevel uses this header to detect the device type, OS and model for targeting and reporting, and passes it on to demand partners.
+The SDK sends a `User-Agent` header that identifies the device with each request (ad requests, pixel and impression requests, and UserDB requests). Kevel uses this header to detect the device type, OS and model.
 
 By default the SDK sends the system User-Agent of the device (the `http.agent` system property), for example:
 
@@ -179,7 +179,7 @@ AdzerkSdk sdk = new AdzerkSdk.Builder()
 
 Note that `WebSettings.getDefaultUserAgent` needs a `Context` and can throw if no WebView package is installed on the device.
 
-Before SDK v3.1.0 the SDK did not set this header, and requests went out with the OkHttp default (`okhttp/<version>`).
+Before SDK v3.1.0 the SDK did not set this header. Ad, pixel and UserDB requests went out with the OkHttp default (`okhttp/<version>`). Impression requests already went out with the system User-Agent, so their default does not change.
 
 ## Building
 Use gradlew to build library archive

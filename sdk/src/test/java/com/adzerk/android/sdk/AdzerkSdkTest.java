@@ -37,6 +37,7 @@ import retrofit2.Response;
 
 import static org.assertj.core.api.Java6Assertions.assertThat;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -153,17 +154,22 @@ public class AdzerkSdkTest {
 
     @Test
     public void itShouldSendDeviceUserAgent_whenRequestingPlacement() throws Exception {
-        mockWebServer.enqueue(new MockResponse());
+        String original = System.getProperty("http.agent");
+        System.clearProperty("http.agent");
+        try {
+            mockWebServer.enqueue(new MockResponse());
 
-        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").build();
-        sdk.requestPlacementSynchronous(createTestRequest());
+            AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").build();
+            sdk.requestPlacementSynchronous(createTestRequest());
 
-        RecordedRequest httpRequest = mockWebServer.takeRequest();
-        String userAgent = httpRequest.getHeader("User-Agent");
-        assertEquals(AdzerkSdk.getDefaultUserAgent(), userAgent);
-        assertTrue(userAgent.contains("Android"));
-        assertTrue(!userAgent.startsWith("okhttp/"));
-        assertEquals("adzerk-decision-sdk-android:" + BuildConfig.VERSION_NAME, httpRequest.getHeader("X-Adzerk-Sdk-Version"));
+            RecordedRequest httpRequest = mockWebServer.takeRequest();
+            String userAgent = httpRequest.getHeader("User-Agent");
+            assertTrue(userAgent.startsWith("Mozilla/5.0 (Linux; U; Android "));
+            assertTrue(userAgent.contains(android.os.Build.MODEL));
+            assertEquals("adzerk-decision-sdk-android:" + BuildConfig.VERSION_NAME, httpRequest.getHeader("X-Adzerk-Sdk-Version"));
+        } finally {
+            restoreHttpAgent(original);
+        }
     }
 
     @Test
@@ -189,8 +195,10 @@ public class AdzerkSdkTest {
         String original = System.getProperty("http.agent");
         System.clearProperty("http.agent");
         try {
-            String expected = "Mozilla/5.0 (Linux; U; Android " + android.os.Build.VERSION.RELEASE + "; " + android.os.Build.MODEL + " Build/" + android.os.Build.ID + ")";
-            assertEquals(expected, AdzerkSdk.getDefaultUserAgent());
+            String userAgent = AdzerkSdk.getDefaultUserAgent();
+            assertTrue(userAgent.startsWith("Mozilla/5.0 (Linux; U; Android " + android.os.Build.VERSION.RELEASE + "; "));
+            assertTrue(userAgent.endsWith(" Build/" + android.os.Build.ID + ")"));
+            assertTrue(userAgent.contains(android.os.Build.MODEL));
         } finally {
             restoreHttpAgent(original);
         }
@@ -248,7 +256,20 @@ public class AdzerkSdkTest {
         assertTrue(sdk.impression(mockWebServer.url("impression").toString()));
 
         RecordedRequest httpRequest = mockWebServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(httpRequest);
         assertEquals(customAgent, httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldSendDefaultUserAgent_whenImpressionRecorded() throws Exception {
+        mockWebServer.enqueue(new MockResponse());
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).build();
+        assertTrue(sdk.impression(mockWebServer.url("impression").toString()));
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(httpRequest);
+        assertEquals(AdzerkSdk.getDefaultUserAgent(), httpRequest.getHeader("User-Agent"));
     }
 
     @Test
@@ -260,6 +281,27 @@ public class AdzerkSdkTest {
 
         RecordedRequest httpRequest = mockWebServer.takeRequest();
         assertEquals(AdzerkSdk.getDefaultUserAgent(), httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldUseDefaultUserAgent_whenCustomUserAgentIsNullOrBlank() {
+        String defaultAgent = AdzerkSdk.getDefaultUserAgent();
+        assertNotNull(defaultAgent);
+        assertTrue(defaultAgent.length() > 0);
+
+        assertEquals(defaultAgent, new AdzerkSdk.Builder().networkId(23L).userAgent(null).build().userAgent);
+        assertEquals(defaultAgent, new AdzerkSdk.Builder().networkId(23L).userAgent("  \t ").build().userAgent);
+        assertEquals(defaultAgent, new AdzerkSdk.Builder().networkId(23L).userAgent("\u8363\u8000").build().userAgent);
+    }
+
+    @Test
+    public void itShouldKeepOnlyValidHeaderCharacters() {
+        assertNull(AdzerkSdk.sanitizeHeaderValue(null));
+        assertEquals("", AdzerkSdk.sanitizeHeaderValue(""));
+        assertEquals("a\tb", AdzerkSdk.sanitizeHeaderValue("a\tb"));
+        assertEquals("ab", AdzerkSdk.sanitizeHeaderValue("a\r\nb"));
+        assertEquals("ab", AdzerkSdk.sanitizeHeaderValue("a\u0000\u007fb"));
+        assertEquals("a b~", AdzerkSdk.sanitizeHeaderValue("  a b~ "));
     }
 
     @Test

@@ -66,10 +66,11 @@ import retrofit2.converter.gson.GsonConverterFactory;
  */
 public class AdzerkSdk {
     static final String TAG = AdzerkSdk.class.getSimpleName();
+    static final String USER_AGENT_FALLBACK_FORMAT = "Mozilla/5.0 (Linux; U; Android %s; %s Build/%s)";
 
     long defaultNetworkId;
     String baseUrl;
-    String userAgent;
+    final String userAgent;
 
     AdzerkService service;
     OkHttpClient client;
@@ -173,8 +174,9 @@ public class AdzerkSdk {
          *     .build();
          * }
          * </pre>
-         * Characters that are not permitted in an HTTP header value are removed. A null or empty
-         * value selects the default.
+         * Characters that are not permitted in an HTTP header value (control and non-ASCII
+         * characters) are removed. A null value, or a value that is empty after this, selects the
+         * default.
          *
          * @param userAgent User-Agent header value
          * @return builder
@@ -190,7 +192,7 @@ public class AdzerkSdk {
             }
             String baseUrl = createBaseUrl();
             String userAgent = sanitizeHeaderValue(this.userAgent);
-            if (TextUtils.isEmpty(userAgent)) {
+            if (isNullOrEmpty(userAgent)) {
                 userAgent = getDefaultUserAgent();
             }
             return new AdzerkSdk(baseUrl, this.networkId, userAgent);
@@ -231,10 +233,10 @@ public class AdzerkSdk {
      * <p>
      * This is the system User-Agent of the device (the {@code http.agent} system property), for
      * example {@code Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.002)}. It names
-     * the OS version and the device model. If the property is not set, the SDK builds an equivalent
+     * the OS version and the device model. If the property is not set, the SDK builds a similar
      * value from {@link android.os.Build}.
      *
-     * @return default User-Agent header value
+     * @return default User-Agent header value, never null or empty
      */
     public static String getDefaultUserAgent() {
         String agent = null;
@@ -243,13 +245,17 @@ public class AdzerkSdk {
         } catch (SecurityException e) {
             // fall through to the Build-based value
         }
-        if (TextUtils.isEmpty(agent)) {
+        if (isNullOrEmpty(agent)) {
             agent = sanitizeHeaderValue(String.format(USER_AGENT_FALLBACK_FORMAT, Build.VERSION.RELEASE, Build.MODEL, Build.ID));
         }
         return agent;
     }
 
-    static final String USER_AGENT_FALLBACK_FORMAT = "Mozilla/5.0 (Linux; U; Android %s; %s Build/%s)";
+    // Not TextUtils.isEmpty: in local unit tests of an app the android.jar stub of that method
+    // can return false for a null value.
+    private static boolean isNullOrEmpty(String value) {
+        return value == null || value.length() == 0;
+    }
 
     // OkHttp rejects header values with control or non-ASCII characters, and some devices have
     // such characters in the model name. Remove them rather than fail the request.
@@ -278,6 +284,7 @@ public class AdzerkSdk {
     private AdzerkSdk(AdzerkService service, OkHttpClient client) {
         this.baseUrl = "https://engine.adzerk.net";
         this.defaultNetworkId = 9792L;
+        this.userAgent = null;
         this.service = service;
         this.client = client;
     }
@@ -666,7 +673,7 @@ public class AdzerkSdk {
         @Override
         public okhttp3.Response intercept(Chain chain) throws IOException {
             okhttp3.Request original = chain.request();
-            if (TextUtils.isEmpty(userAgent)) {
+            if (isNullOrEmpty(userAgent)) {
                 return chain.proceed(original);
             }
             okhttp3.Request request = original.newBuilder()
