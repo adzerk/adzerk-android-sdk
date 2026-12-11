@@ -117,6 +117,14 @@ public class Decision {
         return events;
     }
 
+    /**
+     * Returns TRUE if a programmatic (RTB) partner supplied the ad; the first {@link Content} is {@link Content#TYPE_RTB}
+     * @return true if rtb decision
+     */
+    public boolean isRtb() {
+        return contents != null && !contents.isEmpty() && contents.get(0) != null && contents.get(0).isRtb();
+    }
+
     public List<Location> getMatchedPoints() {
         return matchedPoints;
     }

@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 3.1.0 (unreleased)
+- new: add `DecisionView`, an optional view that shows a `Decision` (programmatic or direct), fires the impression URL one time when the ad is shown, and handles the click
+- new: add `Content.TYPE_RTB`, `Content.isRtb()` and `Decision.isRtb()` for ads from programmatic (RTB) partners
+
 ## 2.3.0 (09/02/2022)
 - update: Android SDK update for API 32 (resolves: #98)
 

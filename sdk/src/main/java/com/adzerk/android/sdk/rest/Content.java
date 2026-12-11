@@ -18,6 +18,9 @@ import java.util.Map;
  * If a content uses a predefined template, the template property will be set to the name of the template to use.
  * For example, an image content will have the {@link Content#TYPE_HTML} and the {@link Content#TEMPLATE_IMAGE}.
  * <p>
+ * An ad that a programmatic (RTB) partner supplied has a single Content with the {@link Content#TYPE_RTB}. Its body
+ * is the markup from the bidder, and it has no template and no 'imageUrl'.
+ * <p>
  *
  * @see Decision
  */
@@ -28,6 +31,7 @@ public class Content {
     public static String TYPE_JS = "js";
     public static String TYPE_JS_EXTERNAL = "js-external";
     public static String TYPE_RAW = "raw";
+    public static String TYPE_RTB = "rtb";
 
     public static String TEMPLATE_IMAGE = "image";
     public static String TEMPLATE_IMAGE_NO_WIDTH = "image-nowidth";
@@ -53,7 +57,7 @@ public class Content {
 
     /**
      * Returns type of the content: {@link Content#TYPE_HTML}, {@link Content#TYPE_CSS}, {@link Content#TYPE_JS},
-     * {@link Content#TYPE_JS_EXTERNAL}, {@link Content#TYPE_RAW}
+     * {@link Content#TYPE_JS_EXTERNAL}, {@link Content#TYPE_RAW}, {@link Content#TYPE_RTB}
      *
      * @return content type
      */
@@ -187,6 +191,15 @@ public class Content {
      */
     public boolean isRawType() {
         return TYPE_RAW.equals(getType());
+    }
+
+    /**
+     * Returns TRUE if content is {@link Content#TYPE_RTB}; the body is markup from a programmatic (RTB) bidder
+     *
+     * @return true if rtb content type
+     */
+    public boolean isRtb() {
+        return TYPE_RTB.equals(getType());
     }
 
     /**
