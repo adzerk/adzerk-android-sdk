@@ -101,6 +101,62 @@ public void success(FirePixelResponse response) {
 }
 ```
 
+## Showing Ads with DecisionView
+
+`DecisionView` is an optional view that shows a `Decision` and records its impression. It works for direct ads and for programmatic (RTB) ads.
+
+A decision from a programmatic partner has one `Content` with the type `rtb`. Its `body` is the HTML markup from the bidder, with tracking pixels. It has no `imageUrl` and no template fields, so code that reads only `getImageUrl()` or the template data shows nothing for it. The markup must be rendered in a WebView so that the pixels and scripts of the bidder run.
+
+```xml
+<com.adzerk.android.sdk.view.DecisionView
+    android:id="@+id/ad"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content" />
+```
+
+```kotlin
+DecisionView adView = findViewById(R.id.ad);
+
+@Override
+public void success(DecisionResponse response) {
+    Decision decision = response.getDecisions("div1").get(0);
+    if (!adView.show(sdk, decision)) {
+        // The view cannot show this decision (for example a custom template with no image).
+        // Render it in the app and fire the impression with sdk.firePixel(), as before.
+    }
+}
+```
+
+`show()` does the following:
+
+- For an `rtb` content, it loads the `body` in a WebView that has the size of the creative (`width` and `height` from the content data, in dp).
+- For a direct ad, it loads the `body` of an `html` content, or the `imageUrl` of any other content as an image that links to the click URL. It returns `false` for a decision that has none of these, for an `rtb` body that is JSON (native ad), and for VAST.
+- It fires the impression URL one time, when the markup is loaded and the view is attached to a window and visible. Do not call `sdk.firePixel(decision.getImpressionUrl(), ...)` for a decision that the view shows.
+- When the user taps the ad, it records the click and opens the target with an `ACTION_VIEW` intent. For an `rtb` ad it fires the click URL of the decision and opens the link from the markup. For a direct ad it opens the click URL, which records the click and redirects to the target.
+
+To get the events, or to open the click target in the app, set a listener. All methods are optional:
+
+```kotlin
+adView.setListener(new DecisionView.Listener() {
+    @Override
+    public void onImpression(Decision decision) { }
+
+    @Override
+    public boolean onAdClicked(Decision decision, String url) {
+        // return true if the app opens the url itself
+        return false;
+    }
+});
+```
+
+Call `adView.destroy()` when the view is no longer needed (for example in `onDestroy()`).
+
+The WebView has JavaScript on, because the markup of a bidder uses scripts. It has file access and content-provider access off, and no JavaScript interface to app code.
+
+An app that does not use `DecisionView` keeps full control. Use `decision.isRtb()` or `content.isRtb()` (`Content.TYPE_RTB`) to find a programmatic ad, and render `content.getBody()` in your own WebView.
+
+@since SDK v3.1.0+
+
 ## Additional Options
 Additional optional parameters supported by the API may be specified via the Builder on the Request or Placement.
 
