@@ -4,6 +4,7 @@
 - update: the SDK now sends the device `User-Agent` on all requests by default (the system `http.agent` value, for example `Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.002)`). Earlier versions sent the OkHttp default `okhttp/<version>` on ad, pixel and UserDB requests
    - behavior change: device type, OS and model detection now see a device User-Agent. Reporting by device can change after the upgrade
 - new: add `AdzerkSdk.Builder.userAgent(String)` to send a custom `User-Agent`, and `AdzerkSdk.getDefaultUserAgent()` to read the default
+- fix: the `X-Adzerk-Sdk-Version` header now has the published SDK version. Earlier 3.x releases sent `2.3.3`
 
 ## 2.3.0 (09/02/2022)
 - update: Android SDK update for API 32 (resolves: #98)
