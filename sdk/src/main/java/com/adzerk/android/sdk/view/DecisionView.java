@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.view.Gravity;
@@ -23,7 +24,10 @@ import com.adzerk.android.sdk.AdzerkSdk;
 import com.adzerk.android.sdk.rest.Decision;
 import com.adzerk.android.sdk.rest.FirePixelResponse;
 
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * A view that shows a {@link Decision} and records its impression. It works for an ad from a programmatic (RTB)
@@ -39,8 +43,9 @@ import java.util.Locale;
  * </pre>
  * The view renders the ad markup in a WebView that has the size of the creative, so the pixels and scripts of the
  * bidder run. It fires the impression url of the decision one time, when the markup is loaded and the view is
- * attached to a window and visible. When the user taps the ad, the view records the click and opens the target in
- * the default app for the url.
+ * attached to a window and visible. A decision that is shown again, in this view or in a different one (for example
+ * in a recycled list item), records no second impression. When the user taps the ad, the view records the click and
+ * opens the target. The view opens http and https urls only.
  * <p>
  * Use of this view is optional. An app that reads the {@link Decision} and calls
  * {@link AdzerkSdk#firePixel(String, AdzerkSdk.FirePixelListener)} itself continues to work.
@@ -79,6 +84,15 @@ public class DecisionView extends FrameLayout {
         }
     }
 
+    // The longest time between a touch and the navigation that it starts
+    static final long TAP_WINDOW_MS = 3000;
+
+    static final int IMPRESSION_LOG_CAPACITY = 1000;
+
+    // The impression urls that the views fired in this process, oldest first. An impression url identifies one
+    // decision. Used on the main thread only.
+    static final Set<String> firedImpressionUrls = new LinkedHashSet<>();
+
     AdzerkSdk sdk;
     Decision decision;
     Listener listener;
@@ -86,7 +100,9 @@ public class DecisionView extends FrameLayout {
 
     boolean loaded;
     boolean impressionFired;
-    boolean touched;
+
+    // uptime of the last touch that did not start a click yet; 0 if there is none
+    long touchedAt;
 
     public DecisionView(@NonNull Context context) {
         super(context);
@@ -160,7 +176,7 @@ public class DecisionView extends FrameLayout {
         decision = null;
         loaded = false;
         impressionFired = false;
-        touched = false;
+        touchedAt = 0;
     }
 
     // JavaScript is necessary: the markup of a bidder has scripts (AdChoices, measurement). The markup gets no
@@ -184,7 +200,7 @@ public class DecisionView extends FrameLayout {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (event.getAction() == MotionEvent.ACTION_UP) {
-                    touched = true;
+                    touchedAt = SystemClock.uptimeMillis();
                 }
                 return false;
             }
@@ -220,20 +236,37 @@ public class DecisionView extends FrameLayout {
         }
     }
 
-    // The ad document never navigates inside the WebView. A navigation after a tap is a click; a navigation that
-    // the user did not start (a redirect from a script) is dropped.
+    // The ad document never navigates inside the WebView. A navigation a short time after a tap is a click, and each
+    // tap permits one click. A navigation that the user did not start (a redirect or a click() call from a script)
+    // is dropped.
     private boolean handleNavigation(WebView view, String url, boolean mainFrame) {
         if (!mainFrame) {
             return false;
         }
-        if (view == webView && touched) {
-            touched = false;
+        if (view == webView && consumeTap()) {
             onClick(url);
         }
         return true;
     }
 
+    private boolean consumeTap() {
+        long touched = touchedAt;
+        touchedAt = 0;
+        if (touched == 0) {
+            return false;
+        }
+        long elapsed = SystemClock.uptimeMillis() - touched;
+        return elapsed >= 0 && elapsed <= TAP_WINDOW_MS;
+    }
+
     private void onClick(String url) {
+        // A url with a different scheme (for example tel, sms, file, a custom app scheme) opens nothing and records
+        // no click.
+        if (!isAllowedToOpen(url)) {
+            Log.w(TAG, "Did not open url from ad: " + url);
+            return;
+        }
+
         // The click url of a direct ad records the click when it is opened. The markup of a bidder links to the
         // target of the bidder, so the click url is fired separately.
         String clickUrl = decision.getClickUrl();
@@ -242,10 +275,6 @@ public class DecisionView extends FrameLayout {
         }
 
         if (listener != null && listener.onAdClicked(decision, url)) {
-            return;
-        }
-        if (!isSafeToOpen(url)) {
-            Log.w(TAG, "Did not open url from ad: " + url);
             return;
         }
         try {
@@ -257,21 +286,14 @@ public class DecisionView extends FrameLayout {
         }
     }
 
-    private static boolean isSafeToOpen(String url) {
-        String scheme = Uri.parse(url).getScheme();
+    // The view opens http and https urls only.
+    static boolean isAllowedToOpen(String url) {
+        String scheme = url != null ? Uri.parse(url).getScheme() : null;
         if (scheme == null) {
             return false;
         }
-        switch (scheme.toLowerCase(Locale.US)) {
-            case "file":
-            case "content":
-            case "javascript":
-            case "data":
-            case "about":
-                return false;
-            default:
-                return true;
-        }
+        scheme = scheme.toLowerCase(Locale.US);
+        return scheme.equals("http") || scheme.equals("https");
     }
 
     private void fireImpressionIfShown() {
@@ -279,9 +301,24 @@ public class DecisionView extends FrameLayout {
             return;
         }
         impressionFired = true;
-        if (decision.getImpressionUrl() != null) {
-            firePixel(decision.getImpressionUrl(), true);
+        // one impression for each decision, also if a recycled view shows the decision again
+        String impressionUrl = decision.getImpressionUrl();
+        if (impressionUrl != null && logImpression(impressionUrl)) {
+            firePixel(impressionUrl, true);
         }
+    }
+
+    // Returns true the first time for an impression url, and false if a view fired it before.
+    static boolean logImpression(String impressionUrl) {
+        if (!firedImpressionUrls.add(impressionUrl)) {
+            return false;
+        }
+        if (firedImpressionUrls.size() > IMPRESSION_LOG_CAPACITY) {
+            Iterator<String> oldest = firedImpressionUrls.iterator();
+            oldest.next();
+            oldest.remove();
+        }
+        return true;
     }
 
     private void firePixel(final String url, final boolean impression) {

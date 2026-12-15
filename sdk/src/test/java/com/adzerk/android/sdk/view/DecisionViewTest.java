@@ -22,9 +22,11 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.shadows.ShadowWebView;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -60,6 +62,7 @@ public class DecisionViewTest {
 
     @Before
     public void setUp() throws Exception {
+        DecisionView.firedImpressionUrls.clear();
         OkHttpClient.Builder builder = new MockClient(JSON_RESPONSE).buildClient().newBuilder();
         builder.interceptors().add(0, new Interceptor() {
             @Override
@@ -221,6 +224,40 @@ public class DecisionViewTest {
     }
 
     @Test
+    public void itShouldFireOneImpressionForDecisionInRecycledViews() throws Exception {
+        activity.setContentView(view);
+        view.show(sdk, rtb);
+        pageFinished();
+        waitForFiredUrls(1);
+
+        // the same view shows the decision again
+        view.show(sdk, rtb);
+        pageFinished();
+
+        // a second view (a recycled list item) shows the decision
+        DecisionView second = new DecisionView(activity);
+        activity.setContentView(second);
+        second.show(sdk, rtb);
+        shadowOf(second.webView).getWebViewClient().onPageFinished(second.webView, DecisionView.BASE_URL);
+        assertThat(second.impressionFired).isTrue();
+
+        Thread.sleep(200);
+        assertThat(firedUrls).containsExactly(IMPRESSION_URL_RTB);
+    }
+
+    @Test
+    public void itShouldKeepNewestUrlsInImpressionLog() {
+        for (int i = 0; i < DecisionView.IMPRESSION_LOG_CAPACITY; i++) {
+            assertThat(DecisionView.logImpression("https://e-23.adzerk.net/i.gif?e=" + i)).isTrue();
+        }
+        assertThat(DecisionView.logImpression("https://e-23.adzerk.net/i.gif?e=0")).isFalse();
+        assertThat(DecisionView.logImpression("https://e-23.adzerk.net/i.gif?e=new")).isTrue();
+        assertThat(DecisionView.firedImpressionUrls.size()).isEqualTo(DecisionView.IMPRESSION_LOG_CAPACITY);
+        // the oldest url left the log
+        assertThat(DecisionView.logImpression("https://e-23.adzerk.net/i.gif?e=0")).isTrue();
+    }
+
+    @Test
     public void itShouldRecordClickAndOpenTargetForRtbDecision() throws Exception {
         activity.setContentView(view);
         view.show(sdk, rtb);
@@ -292,14 +329,68 @@ public class DecisionViewTest {
     }
 
     @Test
-    public void itShouldNotOpenUnsafeUrl() throws Exception {
+    public void itShouldPermitOneClickForEachTap() throws Exception {
         activity.setContentView(view);
         view.show(sdk, rtb);
         pageFinished();
+        waitForFiredUrls(1);
 
         tap();
-        navigate("file:///data/data/com.example/shared_prefs/secrets.xml");
+        navigate(BIDDER_CLICK_URL);
+        waitForFiredUrls(2);
+        assertThat(shadowOf(activity).getNextStartedActivity()).isNotNull();
+
+        // a script navigates again after the click of the user
+        navigate(BIDDER_CLICK_URL);
+        Thread.sleep(200);
+        assertThat(firedUrls).containsExactly(IMPRESSION_URL_RTB, CLICK_URL_RTB);
         assertThat(shadowOf(activity).getNextStartedActivity()).isNull();
+    }
+
+    @Test
+    public void itShouldDropNavigationLongAfterTap() throws Exception {
+        activity.setContentView(view);
+        view.show(sdk, rtb);
+        pageFinished();
+        waitForFiredUrls(1);
+
+        // the user touched the ad, and a script navigates later
+        tap();
+        ShadowSystemClock.advanceBy(Duration.ofMillis(DecisionView.TAP_WINDOW_MS + 100));
+        navigate(BIDDER_CLICK_URL);
+        Thread.sleep(200);
+
+        assertThat(firedUrls).containsExactly(IMPRESSION_URL_RTB);
+        assertThat(shadowOf(activity).getNextStartedActivity()).isNull();
+    }
+
+    @Test
+    public void itShouldOpenHttpAndHttpsOnly() throws Exception {
+        assertThat(DecisionView.isAllowedToOpen("https://bidder.example/click")).isTrue();
+        assertThat(DecisionView.isAllowedToOpen("http://bidder.example/click")).isTrue();
+        assertThat(DecisionView.isAllowedToOpen("HTTPS://bidder.example/click")).isTrue();
+
+        String[] dropped = {
+                "tel:+15555550100", "sms:+15555550100", "mailto:someone@example.com",
+                "file:///data/data/com.example/shared_prefs/secrets.xml", "content://com.example.provider/1",
+                "javascript:alert(1)", "data:text/html,x", "about:blank", "intent://scan/#Intent;scheme=zxing;end",
+                "market://details?id=com.example", "someapp://open", "bidder.example/click"
+        };
+        activity.setContentView(view);
+        view.show(sdk, rtb);
+        pageFinished();
+        waitForFiredUrls(1);
+
+        for (String url : dropped) {
+            assertThat(DecisionView.isAllowedToOpen(url)).as(url).isFalse();
+            tap();
+            navigate(url);
+        }
+        Thread.sleep(200);
+
+        // nothing opened and no click recorded
+        assertThat(shadowOf(activity).getNextStartedActivity()).isNull();
+        assertThat(firedUrls).containsExactly(IMPRESSION_URL_RTB);
     }
 
     @Test
