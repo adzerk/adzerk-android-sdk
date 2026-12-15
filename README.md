@@ -131,8 +131,10 @@ public void success(DecisionResponse response) {
 
 - For an `rtb` content, it loads the `body` in a WebView that has the size of the creative (`width` and `height` from the content data, in dp).
 - For a direct ad, it loads the `body` of an `html` content, or the `imageUrl` of any other content as an image that links to the click URL. It returns `false` for a decision that has none of these, for an `rtb` body that is JSON (native ad), and for VAST.
-- It fires the impression URL one time, when the markup is loaded and the view is attached to a window and visible. Do not call `sdk.firePixel(decision.getImpressionUrl(), ...)` for a decision that the view shows.
+- It fires the impression URL one time for each decision, when the markup is loaded and the view is attached to a window and visible. A decision that is shown again, for example in a recycled list item, records no second impression. Do not call `sdk.firePixel(decision.getImpressionUrl(), ...)` for a decision that the view shows.
 - When the user taps the ad, it records the click and opens the target with an `ACTION_VIEW` intent. For an `rtb` ad it fires the click URL of the decision and opens the link from the markup. For a direct ad it opens the click URL, which records the click and redirects to the target.
+- A navigation counts as a click only if a touch on the view came a short time before it, and each touch permits one click. A script in the markup cannot open a URL or record a click without a touch.
+- The view opens `http` and `https` URLs only. It drops all other schemes (for example `tel`, `sms`, `market`, and custom app schemes) and records no click for them.
 
 To get the events, or to open the click target in the app, set a listener. All methods are optional:
 
