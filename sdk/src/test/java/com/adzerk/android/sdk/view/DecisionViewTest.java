@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -357,9 +358,48 @@ public class DecisionViewTest {
         pageFinished();
         waitForFiredUrls(1);
 
-        // the user touched the ad, and a script navigates later
+        // the user tapped the ad, and a script navigates later
         tap();
         ShadowSystemClock.advanceBy(Duration.ofMillis(DecisionView.TAP_WINDOW_MS + 100));
+        navigate(BIDDER_CLICK_URL);
+        Thread.sleep(200);
+
+        assertThat(firedUrls).containsExactly(IMPRESSION_URL_RTB);
+        assertThat(shadowOf(activity).getNextStartedActivity()).isNull();
+    }
+
+    @Test
+    public void itShouldNotCountLongPressAsTap() throws Exception {
+        activity.setContentView(view);
+        view.show(sdk, rtb);
+        pageFinished();
+        waitForFiredUrls(1);
+
+        long down = SystemClock.uptimeMillis();
+        touch(down, down, MotionEvent.ACTION_DOWN, 10, 10);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ViewConfiguration.getLongPressTimeout() + 100));
+        touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, 10, 10);
+        // a script navigates after the long press
+        navigate(BIDDER_CLICK_URL);
+        Thread.sleep(200);
+
+        assertThat(firedUrls).containsExactly(IMPRESSION_URL_RTB);
+        assertThat(shadowOf(activity).getNextStartedActivity()).isNull();
+    }
+
+    @Test
+    public void itShouldNotCountSwipeAsTap() throws Exception {
+        activity.setContentView(view);
+        view.show(sdk, rtb);
+        pageFinished();
+        waitForFiredUrls(1);
+
+        long down = SystemClock.uptimeMillis();
+        float distance = 4 * ViewConfiguration.get(activity).getScaledTouchSlop();
+        touch(down, down, MotionEvent.ACTION_DOWN, 10, 10);
+        touch(down, down + 50, MotionEvent.ACTION_MOVE, 10 + distance, 10);
+        touch(down, down + 100, MotionEvent.ACTION_UP, 10 + distance, 10);
+        // a script navigates after the swipe
         navigate(BIDDER_CLICK_URL);
         Thread.sleep(200);
 
@@ -433,7 +473,12 @@ public class DecisionViewTest {
 
     private void tap() {
         long now = SystemClock.uptimeMillis();
-        view.webView.dispatchTouchEvent(MotionEvent.obtain(now, now, MotionEvent.ACTION_UP, 10, 10, 0));
+        touch(now, now, MotionEvent.ACTION_DOWN, 10, 10);
+        touch(now, now, MotionEvent.ACTION_UP, 10, 10);
+    }
+
+    private void touch(long downTime, long eventTime, int action, float x, float y) {
+        view.webView.dispatchTouchEvent(MotionEvent.obtain(downTime, eventTime, action, x, y, 0));
     }
 
     @SuppressWarnings("deprecation")
