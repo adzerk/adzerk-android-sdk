@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.Log;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -87,7 +88,7 @@ public class DecisionView extends FrameLayout {
         }
     }
 
-    // The longest time between a touch and the navigation that it starts
+    // The longest time between a tap and the navigation that it starts
     static final long TAP_WINDOW_MS = 3000;
 
     static final int IMPRESSION_LOG_CAPACITY = 1000;
@@ -104,8 +105,8 @@ public class DecisionView extends FrameLayout {
     boolean loaded;
     boolean impressionFired;
 
-    // uptime of the last touch that did not start a click yet; 0 if there is none
-    long touchedAt;
+    // uptime of the last tap that did not start a click yet; 0 if there is none
+    long tappedAt;
 
     public DecisionView(@NonNull Context context) {
         super(context);
@@ -179,7 +180,7 @@ public class DecisionView extends FrameLayout {
         decision = null;
         loaded = false;
         impressionFired = false;
-        touchedAt = 0;
+        tappedAt = 0;
     }
 
     // JavaScript is necessary: the markup of a bidder has scripts (AdChoices, measurement). The markup gets no
@@ -199,12 +200,22 @@ public class DecisionView extends FrameLayout {
         view.setBackgroundColor(Color.TRANSPARENT);
         view.setHorizontalScrollBarEnabled(false);
         view.setVerticalScrollBarEnabled(false);
+        // A long press, or a touch that scrolls or swipes, also ends with ACTION_UP. GestureDetector reports a tap
+        // only for a short touch that does not move.
+        final GestureDetector tapDetector = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onSingleTapUp(MotionEvent e) {
+                tappedAt = SystemClock.uptimeMillis();
+                return false;
+            }
+        });
+        // each tap of a double tap is a tap
+        tapDetector.setOnDoubleTapListener(null);
         view.setOnTouchListener(new OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                if (event.getAction() == MotionEvent.ACTION_UP) {
-                    touchedAt = SystemClock.uptimeMillis();
-                }
+                tapDetector.onTouchEvent(event);
+                // the WebView gets all touches as before
                 return false;
             }
         });
@@ -266,12 +277,12 @@ public class DecisionView extends FrameLayout {
     }
 
     private boolean consumeTap() {
-        long touched = touchedAt;
-        touchedAt = 0;
-        if (touched == 0) {
+        long tapped = tappedAt;
+        tappedAt = 0;
+        if (tapped == 0) {
             return false;
         }
-        long elapsed = SystemClock.uptimeMillis() - touched;
+        long elapsed = SystemClock.uptimeMillis() - tapped;
         return elapsed >= 0 && elapsed <= TAP_WINDOW_MS;
     }
 
