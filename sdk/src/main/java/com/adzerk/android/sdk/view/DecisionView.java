@@ -5,12 +5,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -19,6 +21,7 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 import com.adzerk.android.sdk.AdzerkSdk;
 import com.adzerk.android.sdk.rest.Decision;
@@ -233,6 +236,19 @@ public class DecisionView extends FrameLayout {
         @SuppressWarnings("deprecation")
         public boolean shouldOverrideUrlLoading(WebView view, String url) {
             return handleNavigation(view, url, true);
+        }
+
+        // The render process of the WebView crashed (for example because of the ad markup), or the system killed it
+        // to free memory. If this method does not return true, the system kills the app too. The WebView cannot be
+        // used again, so the view releases it and is empty until the next show().
+        @Override
+        @RequiresApi(api = Build.VERSION_CODES.O)
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            Log.w(TAG, "WebView render process gone, crashed: " + detail.didCrash());
+            if (view == webView) {
+                destroy();
+            }
+            return true;
         }
     }
 

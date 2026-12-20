@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
@@ -36,6 +37,8 @@ import okhttp3.OkHttpClient;
 import okhttp3.Response;
 
 import static org.assertj.core.api.Java6Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
@@ -403,6 +406,25 @@ public class DecisionViewTest {
         assertThat(view.getChildCount()).isEqualTo(0);
         assertThat(view.webView).isNull();
         assertThat(shadowOf(webView).wasDestroyCalled()).isTrue();
+    }
+
+    @Test
+    public void itShouldReleaseWebViewWhenRenderProcessIsGone() {
+        activity.setContentView(view);
+        view.show(sdk, rtb);
+        WebView webView = view.webView;
+        RenderProcessGoneDetail detail = mock(RenderProcessGoneDetail.class);
+        when(detail.didCrash()).thenReturn(true);
+
+        // true: the view handled it. With false, the system kills the app.
+        assertThat(shadowOf(webView).getWebViewClient().onRenderProcessGone(webView, detail)).isTrue();
+        assertThat(view.getChildCount()).isEqualTo(0);
+        assertThat(view.webView).isNull();
+        assertThat(shadowOf(webView).wasDestroyCalled()).isTrue();
+
+        // the view can show an ad again
+        assertThat(view.show(sdk, rtb)).isTrue();
+        assertThat(view.webView).isNotNull();
     }
 
     private void pageFinished() {
