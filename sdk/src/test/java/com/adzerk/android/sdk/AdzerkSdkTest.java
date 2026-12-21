@@ -25,7 +25,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
+import okhttp3.OkHttpClient;
 import okhttp3.RequestBody;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -35,6 +37,7 @@ import retrofit2.Response;
 
 import static org.assertj.core.api.Java6Assertions.assertThat;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -147,6 +150,181 @@ public class AdzerkSdkTest {
         RecordedRequest httpRequest = mockWebServer.takeRequest();
         assertEquals("adzerk-decision-sdk-android:" + BuildConfig.VERSION_NAME, httpRequest.getHeader("X-Adzerk-Sdk-Version"));
         assertTrue(httpRequest.getRequestUrl().queryParameter("gvm").equals("1.5"));
+    }
+
+    @Test
+    public void itShouldSendDeviceUserAgent_whenRequestingPlacement() throws Exception {
+        String original = System.getProperty("http.agent");
+        System.clearProperty("http.agent");
+        try {
+            mockWebServer.enqueue(new MockResponse());
+
+            AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").build();
+            sdk.requestPlacementSynchronous(createTestRequest());
+
+            RecordedRequest httpRequest = mockWebServer.takeRequest();
+            String userAgent = httpRequest.getHeader("User-Agent");
+            assertTrue(userAgent.startsWith("Mozilla/5.0 (Linux; U; Android "));
+            assertTrue(userAgent.contains(android.os.Build.MODEL));
+            assertEquals("adzerk-decision-sdk-android:" + BuildConfig.VERSION_NAME, httpRequest.getHeader("X-Adzerk-Sdk-Version"));
+        } finally {
+            restoreHttpAgent(original);
+        }
+    }
+
+    @Test
+    public void itShouldSendSystemUserAgent_whenHttpAgentPropertyIsSet() throws Exception {
+        String systemAgent = "Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.002)";
+        String original = System.getProperty("http.agent");
+        System.setProperty("http.agent", systemAgent);
+        try {
+            mockWebServer.enqueue(new MockResponse());
+
+            AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").build();
+            sdk.requestPlacementSynchronous(createTestRequest());
+
+            RecordedRequest httpRequest = mockWebServer.takeRequest();
+            assertEquals(systemAgent, httpRequest.getHeader("User-Agent"));
+        } finally {
+            restoreHttpAgent(original);
+        }
+    }
+
+    @Test
+    public void itShouldBuildUserAgentFromDevice_whenHttpAgentPropertyIsNotSet() {
+        String original = System.getProperty("http.agent");
+        System.clearProperty("http.agent");
+        try {
+            String userAgent = AdzerkSdk.getDefaultUserAgent();
+            assertTrue(userAgent.startsWith("Mozilla/5.0 (Linux; U; Android " + android.os.Build.VERSION.RELEASE + "; "));
+            assertTrue(userAgent.endsWith(" Build/" + android.os.Build.ID + ")"));
+            assertTrue(userAgent.contains(android.os.Build.MODEL));
+        } finally {
+            restoreHttpAgent(original);
+        }
+    }
+
+    @Test
+    public void itShouldSendDeviceUserAgent_whenPixelFired() throws Exception {
+        mockWebServer.enqueue(new MockResponse());
+        String dummyClickUrl  = mockWebServer.url("clicked").toString();
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").build();
+        sdk.firePixelSynchronous(dummyClickUrl);
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest();
+        assertEquals(AdzerkSdk.getDefaultUserAgent(), httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldSendDeviceUserAgent_whenReadingUser() throws Exception {
+        mockWebServer.enqueue(new MockResponse().setBody("{}"));
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").build();
+        sdk.readUserSynchronous(networkId, userKey);
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest();
+        assertEquals(AdzerkSdk.getDefaultUserAgent(), httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldSendCustomUserAgent_whenSetOnBuilder() throws Exception {
+        String customAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A.240205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.0.0 Mobile Safari/537.36";
+        mockWebServer.enqueue(new MockResponse());
+        mockWebServer.enqueue(new MockResponse());
+        mockWebServer.enqueue(new MockResponse().setBody("{}"));
+        String dummyClickUrl  = mockWebServer.url("clicked").toString();
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").userAgent(customAgent).build();
+        sdk.requestPlacementSynchronous(createTestRequest());
+        sdk.firePixelSynchronous(dummyClickUrl);
+        sdk.readUserSynchronous(networkId, userKey);
+
+        for (int i = 0; i < 3; i++) {
+            RecordedRequest httpRequest = mockWebServer.takeRequest();
+            assertEquals(customAgent, httpRequest.getHeader("User-Agent"));
+            assertEquals("adzerk-decision-sdk-android:" + BuildConfig.VERSION_NAME, httpRequest.getHeader("X-Adzerk-Sdk-Version"));
+        }
+    }
+
+    @Test
+    public void itShouldSendCustomUserAgent_whenImpressionRecorded() throws Exception {
+        String customAgent = "MyApp/1.0 (Linux; Android 14; Pixel 8)";
+        mockWebServer.enqueue(new MockResponse());
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).userAgent(customAgent).build();
+        assertTrue(sdk.impression(mockWebServer.url("impression").toString()));
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(httpRequest);
+        assertEquals(customAgent, httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldSendDefaultUserAgent_whenImpressionRecorded() throws Exception {
+        mockWebServer.enqueue(new MockResponse());
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).build();
+        assertTrue(sdk.impression(mockWebServer.url("impression").toString()));
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest(5, TimeUnit.SECONDS);
+        assertNotNull(httpRequest);
+        assertEquals(AdzerkSdk.getDefaultUserAgent(), httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldSendDefaultUserAgent_whenCustomUserAgentIsEmpty() throws Exception {
+        mockWebServer.enqueue(new MockResponse());
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").userAgent("").build();
+        sdk.requestPlacementSynchronous(createTestRequest());
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest();
+        assertEquals(AdzerkSdk.getDefaultUserAgent(), httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldUseDefaultUserAgent_whenCustomUserAgentIsNullOrBlank() {
+        String defaultAgent = AdzerkSdk.getDefaultUserAgent();
+        assertNotNull(defaultAgent);
+        assertTrue(defaultAgent.length() > 0);
+
+        assertEquals(defaultAgent, new AdzerkSdk.Builder().networkId(23L).userAgent(null).build().userAgent);
+        assertEquals(defaultAgent, new AdzerkSdk.Builder().networkId(23L).userAgent("  \t ").build().userAgent);
+        assertEquals(defaultAgent, new AdzerkSdk.Builder().networkId(23L).userAgent("\u8363\u8000").build().userAgent);
+    }
+
+    @Test
+    public void itShouldKeepOnlyValidHeaderCharacters() {
+        assertNull(AdzerkSdk.sanitizeHeaderValue(null));
+        assertEquals("", AdzerkSdk.sanitizeHeaderValue(""));
+        assertEquals("a\tb", AdzerkSdk.sanitizeHeaderValue("a\tb"));
+        assertEquals("ab", AdzerkSdk.sanitizeHeaderValue("a\r\nb"));
+        assertEquals("ab", AdzerkSdk.sanitizeHeaderValue("a\u0000\u007fb"));
+        assertEquals("a b~", AdzerkSdk.sanitizeHeaderValue("  a b~ "));
+    }
+
+    @Test
+    public void itShouldRemoveInvalidHeaderCharacters_fromUserAgent() throws Exception {
+        mockWebServer.enqueue(new MockResponse());
+
+        AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).hostname(mockWebServer.getHostName() + ":" + mockWebServer.getPort()).protocol("http").userAgent("MyApp/1.0 (Linux; Android 14; \u8363\u8000 X10\n)").build();
+        sdk.requestPlacementSynchronous(createTestRequest());
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest();
+        assertEquals("MyApp/1.0 (Linux; Android 14;  X10)", httpRequest.getHeader("User-Agent"));
+    }
+
+    @Test
+    public void itShouldNotChangeUserAgent_whenClientIsInjected() throws Exception {
+        mockWebServer.enqueue(new MockResponse());
+
+        AdzerkSdk sdk = AdzerkSdk.createInstance(new OkHttpClient());
+        sdk.firePixelSynchronous(mockWebServer.url("clicked").toString());
+
+        RecordedRequest httpRequest = mockWebServer.takeRequest();
+        assertTrue(httpRequest.getHeader("User-Agent").startsWith("okhttp/"));
+        assertNull(httpRequest.getHeader("X-Adzerk-Sdk-Version"));
     }
 
     @Test
@@ -330,6 +508,14 @@ public class AdzerkSdkTest {
     public void builderShouldSetEDashHostname() {
         AdzerkSdk sdk = new AdzerkSdk.Builder().networkId(23L).build();
         assertTrue(sdk.baseUrl.equals("https://e-23.adzerk.net"));
+    }
+
+    private static void restoreHttpAgent(String original) {
+        if (original == null) {
+            System.clearProperty("http.agent");
+        } else {
+            System.setProperty("http.agent", original);
+        }
     }
 
     private Request createTestRequest() {

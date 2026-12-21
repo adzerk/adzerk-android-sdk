@@ -4,13 +4,18 @@ plugins {
     id 'signing'
 }
 
-def versionMajor = 2
-def versionMinor = 3
-def versionPatch = 3
+// The release workflow passes the release tag as -Pversion. These values are the default for
+// a build that does not pass it. Keep them equal to the latest release.
+def versionMajor = 3
+def versionMinor = 0
+def versionPatch = 2
 def versionBuild = 0
 
+// Gradle gives 'unspecified' when no version is set.
+def requestedVersion = findProperty('version')
+
 group = 'com.adzerk'
-version = findProperty('version') ?: "${versionMajor}.${versionMinor}.${versionPatch}"
+version = (requestedVersion && requestedVersion != 'unspecified') ? requestedVersion : "${versionMajor}.${versionMinor}.${versionPatch}"
 
 android {
     namespace 'com.adzerk.android.sdk'
@@ -24,9 +29,10 @@ android {
         minSdk 22
         targetSdk 35
         versionCode versionMajor * 10000 + versionMinor * 1000 + versionPatch * 100 + versionBuild
-        versionName "${versionMajor}.${versionMinor}.${versionPatch}"
+        versionName "${project.version}"
 
-        buildConfigField "String", "VERSION_NAME", "\"${versionMajor}.${versionMinor}.${versionPatch}\""
+        // X-Adzerk-Sdk-Version uses this value, so it must be the published version.
+        buildConfigField "String", "VERSION_NAME", "\"${project.version}\""
         buildConfigField "String", "LIBRARY_PACKAGE_NAME", "\"com.adzerk.android.sdk\""
     }
     buildTypes {
