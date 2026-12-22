@@ -7,8 +7,8 @@ plugins {
 // The release workflow passes the release tag as -Pversion. These values are the default for
 // a build that does not pass it. Keep them equal to the latest release.
 def versionMajor = 3
-def versionMinor = 0
-def versionPatch = 2
+def versionMinor = 1
+def versionPatch = 0
 def versionBuild = 0
 
 // Gradle gives 'unspecified' when no version is set.
